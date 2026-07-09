@@ -1,7 +1,8 @@
 #!/usr/bin/env python3.12
 """
-DDGS Smart Search v3.6 - Multi-backend search with auto-lang detection, timeout,
-type support, extract, retry, fallback, batch, multi-type, quiet, and urls-only.
+DDGS Smart Search v3.12 - Multi-backend search with auto-lang detection, timeout,
+type support, extract, retry, fallback, batch, multi-type, quiet, urls-only,
+and JSON Lines (-o jsonl) output.
 
 Usage:
   # Text search (default)
@@ -51,6 +52,11 @@ Usage:
   python3.12 ddgs_search.py -q "query" --urls-only --fallback
   python3.12 ddgs_search.py -q "query" --urls-only --fallback | xargs -I{} curl {}
 
+  # JSON Lines output (one JSON object per result, pipe-friendly)
+  python3.12 ddgs_search.py -q "query" --fallback -o jsonl
+  python3.12 ddgs_search.py -q "query" --type all -o jsonl
+  python3.12 ddgs_search.py -q "query" --urls-only -o jsonl  # URLs from jsonl
+
 Search types: text, news, images, videos, books, all, all+ (default: text)
 Backends: auto, all, bing, brave, duckduckgo, google, yandex, yahoo, wikipedia
 Timelimit: d (day), w (week), m (month), y (year)
@@ -60,10 +66,7 @@ Examples:
   python3.12 ddgs_search.py -q "搜索API对比" --fallback -m 5
   python3.12 ddgs_search.py -q "site:github.com ddgs" -b brave
   python3.12 ddgs_search.py -q "LLM news" --type news --fallback -o json
-  python3.12 ddgs_search.py -q "machine learning" --type books --fallback -o json
-  python3.12 ddgs_search.py -q "python tutorial" --type videos --fallback
-  python3.12 ddgs_search.py -q "AI news" --type all -m 3
-  python3.12 ddgs_search.py -q "AI news" --type all+ -m 3
+  python3.12 ddgs_search.py -q "AI news" --type all -m 3 -o jsonl
   python3.12 ddgs_search.py -q "query" --extract -o json
   python3.12 ddgs_search.py -q "query" --fallback --retries 2 --timeout 20
   python3.12 ddgs_search.py -q "query" --urls-only --fallback | head -5
@@ -78,7 +81,7 @@ import sys
 import threading
 import time
 
-VERSION = "3.6"
+VERSION = "3.12"
 
 # Preferred backend chains for different scenarios
 FALLBACK_CHAIN_EN = ["brave", "yandex", "yahoo", "bing"]
@@ -87,7 +90,10 @@ FALLBACK_CHAIN_CN = ["bing", "yandex", "yahoo", "brave"]
 FALLBACK_CHAIN_TYPE_EN = ["brave", "yandex", "yahoo", "bing"]
 FALLBACK_CHAIN_TYPE_CN = ["bing", "yandex", "yahoo", "brave"]
 
-DEFAULT_TIMEOUT = 30  # seconds
+# Default timeout for multi-type searches (--type all/all+) when no --timeout specified.
+# Prevents hangs from unresponsive backends in parallel threads.
+# Individual text/news/search has its own retry/fallback; no timeout needed there.
+DEFAULT_MULTI_TIMEOUT = 30  # seconds
 
 
 def is_cjk_query(query, force_lang=None):
@@ -123,12 +129,17 @@ def get_fallback_chain(query, typed=False, force_lang=None):
     return FALLBACK_CHAIN_TYPE_EN if typed else FALLBACK_CHAIN_EN
 
 
-class TimeoutError(Exception):
+class SearchTimeoutError(Exception):
+    """Custom timeout exception for search operations.
+
+    Named distinctly to avoid shadowing the builtin TimeoutError (OSError subclass),
+    which is what concurrent.futures.as_completed() raises.
+    """
     pass
 
 
 def _timeout_handler(signum, frame):
-    raise TimeoutError("Search timed out")
+    raise SearchTimeoutError("Search timed out")
 
 
 class _DeadlineTimer:
@@ -139,7 +150,7 @@ class _DeadlineTimer:
         timer = _DeadlineTimer(timeout_seconds)
         timer.start()
         # ... do work ...
-        timer.check()  # raises TimeoutError if expired
+        timer.check()  # raises SearchTimeoutError if expired
         timer.cancel()
     """
     def __init__(self, timeout_seconds):
@@ -158,9 +169,9 @@ class _DeadlineTimer:
             self._expired = True
 
     def check(self):
-        """Raise TimeoutError if the deadline has passed."""
+        """Raise SearchTimeoutError if the deadline has passed."""
         if self._expired:
-            raise TimeoutError(f"Operation timed out after {self.timeout}s")
+            raise SearchTimeoutError(f"Operation timed out after {self.timeout}s")
 
     @property
     def expired(self):
@@ -239,7 +250,7 @@ def search_with_retry(query, backend="auto", max_results=5, timelimit=None,
                     last_error = "empty results"
                     break  # no point retrying same backend with same query
 
-                except TimeoutError:
+                except SearchTimeoutError:
                     elapsed = time.time() - start
                     last_error = f"timed out after {timeout}s"
                     print(f"  Timeout on backend '{be}' after {timeout}s", file=sys.stderr)
@@ -274,6 +285,54 @@ def deduplicate_results(all_results):
             seen.add(url)
             unique.append(r)
     return unique
+
+
+def format_jsonl_line(query, result, search_type, index, backend, elapsed):
+    """Format a single search result as a JSONL (JSON Line) dict.
+
+    Returns a compact JSON string with essential fields.
+    Useful for piping: ddgs_search ... -o jsonl | jq -s '.[] | .url'
+    """
+    # For videos, DDGS puts the URL in 'content' field (not href/url)
+    if search_type == "videos":
+        url_val = result.get("href", result.get("url", result.get("content", "")))
+    else:
+        url_val = result.get("href", result.get("url", result.get("image", "")))
+
+    line = {
+        "q": query,
+        "t": search_type,
+        "i": index,
+        "title": result.get("title", result.get("name", "")),
+        "url": url_val,
+        "be": backend,
+        "el": round(elapsed, 2),
+    }
+    # Body truncated to 280 chars for compact pipes
+    if search_type == "videos":
+        # For videos, content is the URL; use description for body
+        body = result.get("description", result.get("body", ""))
+    else:
+        body = result.get("body", result.get("content", result.get("description", "")))
+    if body:
+        line["b"] = body[:280]
+    # Type-specific fields
+    if search_type == "news":
+        date = result.get("date", "")
+        if date:
+            line["date"] = date
+        src = result.get("source", "")
+        if src:
+            line["src"] = src
+    elif search_type == "videos":
+        dur = result.get("duration", "")
+        if dur:
+            line["dur"] = dur
+    elif search_type == "books":
+        author = result.get("author", "")
+        if author:
+            line["author"] = author
+    return json.dumps(line, ensure_ascii=False)
 
 
 def search_by_type(query, search_type="text", backend="auto", max_results=5,
@@ -354,7 +413,7 @@ def search_by_type(query, search_type="text", backend="auto", max_results=5,
                             last_error = f"no results on backend '{be}'"
                             break  # no point retrying same backend with same query
 
-                except TimeoutError:
+                except SearchTimeoutError:
                     last_error = f"timed out after {timeout}s"
                     print(f"  Timeout on {search_type}/{be} after {timeout}s", file=sys.stderr)
                     break
@@ -410,13 +469,42 @@ def search_all_types(query, backend="auto", max_results=3, timelimit=None,
 
     # Run all type searches in parallel
     start = time.time()
-    with ThreadPoolExecutor(max_workers=len(types)) as pool:
-        futures = {pool.submit(search_one, t): t for t in types}
-        for future in as_completed(futures):
+    pool = ThreadPoolExecutor(max_workers=len(types))
+    futures = {pool.submit(search_one, t): t for t in types}
+    pool_timed_out = False
+    try:
+        for future in as_completed(futures, timeout=timeout):
             t, r, be, el, err = future.result()
             results_by_type[t] = {"results": r, "backend": be, "elapsed": el}
             if err:
                 errors.append(f"  [{t}] {err}")
+    except TimeoutError:
+        # concurrent.futures.TimeoutError (builtin) — pool deadline exceeded
+        pool_timed_out = True
+        # Collect results from futures that completed
+        for f, t in futures.items():
+            if f.done():
+                try:
+                    t2, r, be, el, err = f.result()
+                    results_by_type[t2] = {"results": r, "backend": be, "elapsed": el}
+                    if err:
+                        errors.append(f"  [{t2}] {err}")
+                except Exception:
+                    pass
+    finally:
+        # Cancel pending futures and shutdown without blocking
+        if pool_timed_out:
+            for f in futures:
+                f.cancel()
+            pool.shutdown(wait=False, cancel_futures=True)
+        else:
+            pool.shutdown(wait=True)
+
+    # Populate missing types if pool timed out
+    for t in types:
+        if t not in results_by_type:
+            results_by_type[t] = {"results": [], "backend": "N/A", "elapsed": 0.0}
+            errors.append(f"  [{t}] timed out (pool deadline)")
 
     total_elapsed = time.time() - start
     return results_by_type, total_elapsed, errors
@@ -455,8 +543,8 @@ def extract_from_url(url, fmt="text_markdown", max_retries=2, timeout=None, use_
                     elapsed = time.time() - start
                     return result, elapsed
 
-            except TimeoutError:
-                raise TimeoutError(f"Extract timed out after {timeout}s")
+            except SearchTimeoutError:
+                raise SearchTimeoutError(f"Extract timed out after {timeout}s")
 
             except Exception as e:
                 last_error = e
@@ -481,6 +569,11 @@ def search_single(query, backend="auto", max_results=5, timelimit=None,
                   timeout=None, force_lang=None):
     """Execute a single search query, with type and extract support."""
     start_time = time.time()
+
+    # Warn if --extract is used with non-text type (extract only works with text search)
+    if extract and search_type != "text":
+        print(f"WARNING: --extract only works with text search, ignored for --type {search_type}",
+              file=sys.stderr)
 
     # Multi-type search (text + news + videos + optional images)
     if search_type == "all" or search_type == "all+":
@@ -514,6 +607,12 @@ def search_single(query, backend="auto", max_results=5, timelimit=None,
                     "results": [],
                 }
                 print(json.dumps(out, ensure_ascii=False, indent=2))
+            elif output == "jsonl":
+                print(json.dumps({
+                    "q": query, "t": search_type, "i": 0,
+                    "error": str(e), "be": "N/A", "el": round(elapsed, 2),
+                    "title": "", "url": ""
+                }, ensure_ascii=False))
             else:
                 print(f"Query: {query}")
                 print(f"Type: {search_type} | Backend: {used_backend} | Results: 0 | "
@@ -533,6 +632,9 @@ def search_single(query, backend="auto", max_results=5, timelimit=None,
                 "results": results,
             }
             print(json.dumps(out, ensure_ascii=False, indent=2))
+        elif output == "jsonl":
+            for i, r in enumerate(results):
+                print(format_jsonl_line(query, r, search_type, i, used_backend, elapsed))
         else:
             print(f"Query: {query}")
             print(f"Type: {search_type} | Backend: {used_backend} | "
@@ -599,6 +701,9 @@ def search_single(query, backend="auto", max_results=5, timelimit=None,
             "results": results,
         }
         print(json.dumps(out, ensure_ascii=False, indent=2))
+    elif output == "jsonl":
+        for i, r in enumerate(results):
+            print(format_jsonl_line(query, r, "text", i, used_backend, elapsed))
     else:
         print(f"Query: {query}")
         print(f"Backend: {used_backend} | Results: {len(results)} | Time: {elapsed:.1f}s")
@@ -667,6 +772,10 @@ def _search_multi_type(query, backend, max_results, timelimit,
         if errors:
             out["errors"] = errors
         print(json.dumps(out, ensure_ascii=False, indent=2))
+    elif output == "jsonl":
+        for t, data in results_by_type.items():
+            for i, r in enumerate(data["results"]):
+                print(format_jsonl_line(query, r, t, i, data["backend"], data["elapsed"]))
     else:
         print(f"Query: {query}")
         print(f"Type: {type_label} | Total: {total_elapsed:.1f}s")
@@ -691,6 +800,15 @@ def _search_multi_type(query, backend, max_results, timelimit,
                     print(f"     URL: {img_url}")
                     if thumb:
                         print(f"     Thumbnail: {thumb}")
+                elif t == "videos":
+                    title = r.get("title", r.get("name", ""))
+                    # Videos: URL is in 'content', not 'href'/'url'
+                    url_val = r.get("href", r.get("url", r.get("content", "")))
+                    dur = r.get("duration", "")
+                    print(f"  {i}. {title}")
+                    print(f"     {url_val}")
+                    if dur:
+                        print(f"     Duration: {dur}")
                 else:
                     title = r.get("title", r.get("name", ""))
                     url_val = r.get("href", r.get("url", ""))
@@ -750,6 +868,7 @@ def search_batch(batch_file, backend="auto", max_results=5, timelimit=None,
             "query": query,
             "backend": used_be,
             "results_count": len(results),
+            "elapsed": round(elapsed, 2),
             "results": results,
         })
 
@@ -767,6 +886,13 @@ def search_batch(batch_file, backend="auto", max_results=5, timelimit=None,
             "batch": all_batch_results,
         }
         print(json.dumps(out, ensure_ascii=False, indent=2))
+    elif output == "jsonl":
+        for item in all_batch_results:
+            q = item["query"]
+            be = item["backend"]
+            el = item.get("elapsed", total_elapsed)
+            for i, r in enumerate(item["results"]):
+                print(format_jsonl_line(q, r, "text", i, be, el))
     else:
         print(f"\n{'='*60}")
         print(f"Batch complete: {len(queries)} queries in {total_elapsed:.1f}s")
@@ -791,7 +917,7 @@ def main():
     parser.add_argument("-t", "--timelimit", choices=["d", "w", "m", "y"],
                         help="Time limit: day/week/month/year")
     parser.add_argument("-r", "--region", help="Region (e.g., us-en, zh-cn)")
-    parser.add_argument("-o", "--output", choices=["json"], help="Output format")
+    parser.add_argument("-o", "--output", choices=["json", "jsonl"], help="Output format: json (single blob) or jsonl (one JSON per line)")
     parser.add_argument("--retries", type=int, default=3,
                         help="Max retries per backend (default: 3)")
     parser.add_argument("--fallback", action="store_true",
@@ -830,7 +956,13 @@ def main():
         import os
         sys.stderr = open(os.devnull, 'w')
 
-    timeout = args.timeout if args.timeout > 0 else None
+    # Multi-type search uses a default timeout to prevent hangs from parallel backends
+    if args.timeout > 0:
+        timeout = args.timeout
+    elif args.search_type in ("all", "all+"):
+        timeout = DEFAULT_MULTI_TIMEOUT
+    else:
+        timeout = None
 
     # Direct URL extraction (no search needed)
     if args.extract_url:
@@ -840,11 +972,21 @@ def main():
             )
             extracted = content.get("content", "")
             if args.output == "json":
+                display = extracted[:args.extract_length]
+                if len(extracted) > args.extract_length:
+                    display += "..."
                 print(json.dumps({
                     "url": args.extract_url,
                     "elapsed_seconds": round(elapsed, 2),
-                    "content": extracted,
+                    "content_length": len(extracted),
+                    "content": display,
                 }, ensure_ascii=False, indent=2))
+            elif args.output == "jsonl":
+                print(json.dumps({
+                    "url": args.extract_url,
+                    "el": round(elapsed, 2),
+                    "content": extracted[:args.extract_length],
+                }, ensure_ascii=False))
             else:
                 print(f"URL: {args.extract_url}")
                 print(f"Time: {elapsed:.2f}s")
@@ -859,6 +1001,11 @@ def main():
 
     if not args.query and not args.batch_file:
         parser.error("Either --query or --batch-file is required")
+
+    # Guard against empty query
+    if args.query is not None and not args.query.strip():
+        print("ERROR: Query cannot be empty", file=sys.stderr)
+        sys.exit(1)
 
     force_lang = args.lang
 
@@ -892,7 +1039,11 @@ def main():
         if isinstance(results, dict):
             for t, data in results.items():
                 for r in data.get("results", []):
-                    url = r.get("href", r.get("url", r.get("image", "")))
+                    # Videos put URL in 'content'; other types in 'href'/'url'
+                    if t == "videos":
+                        url = r.get("href", r.get("url", r.get("content", r.get("image", ""))))
+                    else:
+                        url = r.get("href", r.get("url", r.get("image", "")))
                     if url:
                         urls.append(url)
         elif isinstance(results, list):
@@ -905,7 +1056,7 @@ def main():
                             urls.append(url)
             else:
                 for r in results:
-                    url = r.get("href", r.get("url", ""))
+                    url = r.get("href", r.get("url", r.get("content", "")))
                     if url:
                         urls.append(url)
         for url in urls:

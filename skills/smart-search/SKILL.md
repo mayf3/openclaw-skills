@@ -13,7 +13,7 @@ description: "Multi-engine search with auto-fallback, result parsing, and qualit
 2. **自动语言检测**（CJK 查询自动选 bing 优先链，英文自动选 brave 优先链）
 3. **自动降级**（引擎挂了自动换下一个）
 4. **搜索→提取一体化**（DDGS 搜索 + `extract()` 获取全文）
-5. **超时保护**（`--timeout` 线程安全，`--type all` 可用）
+5. **超时保护**（`--timeout` 线程安全，`--type all` 可用；多类型搜索默认 30s 超时防止挂死）
 6. **垂直搜索优先**（先选对战场，再选武器）
 
 ## 快速参考
@@ -90,6 +90,11 @@ python3.12 {{SKILL_DIR}}/scripts/ddgs_search.py -q "query" --quiet --fallback
 # 只输出 URL（一行一条，方便管道处理）
 python3.12 {{SKILL_DIR}}/scripts/ddgs_search.py -q "query" --urls-only --fallback
 python3.12 {{SKILL_DIR}}/scripts/ddgs_search.py -q "query" --urls-only --type all --fallback
+
+# JSON Lines 输出（流式 JSON，管道友好）
+python3.12 {{SKILL_DIR}}/scripts/ddgs_search.py -q "query" --fallback -o jsonl
+python3.12 {{SKILL_DIR}}/scripts/ddgs_search.py -q "query" --type all -o jsonl | jq -r '.url'
+python3.12 {{SKILL_DIR}}/scripts/ddgs_search.py -q "query" -o jsonl | jq -s 'map(select(.t == "news"))'
 
 # 时间过滤（d=天, w=周, m=月, y=年）
 python3.12 {{SKILL_DIR}}/scripts/ddgs_search.py -q "最新新闻" -t d --fallback
@@ -197,9 +202,9 @@ const r2 = web_fetch({"url": "https://www.so.com/s?q=keyword", "extractMode": "t
 - **[references/vertical-search.md](references/vertical-search.md)** — 垂直搜索引擎速查（学术/代码/新闻/图书等）
 - **[references/credibility-assessment.md](references/credibility-assessment.md)** — 搜索结果可信度评估框架（CRAAP + SIFT）
 - **[references/search-apis.md](references/search-apis.md)** — 搜索 API 升级路径（TinyFish/Exa/Tavily/Bocha 等）
-- **[references/changelog.md](references/changelog.md)** — 完整版本更新日志（v1.0 → v3.6）
+- **[references/changelog.md](references/changelog.md)** — 完整版本更新日志（v1.0 → v3.12）
 
-## 实测数据摘要（2026-06-04）
+## 实测数据摘要（2026-06-17）
 
 | 引擎 | 响应时间 | web_fetch | 英文质量 | 中文质量 |
 |------|---------|-----------|---------|---------|

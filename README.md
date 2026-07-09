@@ -19,21 +19,24 @@ These skills are designed to be practical, well-structured, and ready to use. Ea
 
 | Skill | Description |
 |-------|-------------|
-| [smart-search](skills/smart-search/) | Multi-engine parallel search with auto-fallback, result parsing, and quality scoring |
+| [smart-search](skills/smart-search/) | Multi-engine search with auto-fallback, result parsing, and quality scoring via DDGS |
 
-### 🎨 Image Prompt Engineering
+### ✍️ Article Review & Diagnostics
 
 | Skill | Description |
 |-------|-------------|
-| [image-prompt-engineer](skills/image-prompt-engineer/) | Craft and optimize prompts for Midjourney, Stable Diffusion, DALL-E, Flux |
-| [ai-image-prompt](skills/ai-image-prompt/) | AI image prompt optimization with anti-AI-detection and realism enhancement |
+| [review-common-core](skills/review-common-core/) | Shared review framework — segment annotation, fact-checking, holistic review, sensitivity checklists |
+| [review-diagnostics](skills/review-diagnostics/) | Review diagnostic toolset — fact-checking, reader simulation, structural analysis, anti-AI-flavor detection |
+| [gpt-review](skills/gpt-review/) | Automated ChatGPT review via CDP — send prompts, extract full responses, cross-reference with primary review |
+| [video-script-pacing-reviewer](skills/video-script-pacing-reviewer/) | Review video script pacing — timing, visual-narration sync, hook transitions, platform adaptation |
+| [article-review-platform](skills/article-review-platform/) | Companion guide for the article-review-platform local backend — manage articles, review workflow, multi-platform publishing |
 
 ### 📚 Learning & Knowledge
 
 | Skill | Description |
 |-------|-------------|
 | [daily-learning](skills/daily-learning/) | Standardized daily learning framework — study → notes → wiki ingestion → review |
-| [learning-review](skills/learning-review/) | Post-learning review, weekly internalization, and application tracking |
+| [learning-review](skills/learning-review/) | Post-learning review, weekly internalization, application tracking, archive & compress |
 
 ### 🛒 Daily Utilities
 
@@ -62,8 +65,10 @@ cp -r skills/<skill-name> ~/.openclaw/skills/
 Some skills depend on others:
 
 - `gpt-image-gen`, `gemini-image-gen`, `add-to-cart` → require `brave-browser-agent`
+- `gpt-review` → requires `brave-browser-agent` + ChatGPT logged in
 - `daily-learning` → optionally uses `smart-search` for research
 - `learning-review` → designed as companion to `daily-learning`
+- `review-diagnostics`, `video-script-pacing-reviewer` → reference `review-common-core`
 
 ## License
 

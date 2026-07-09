@@ -15,6 +15,12 @@ These skills are designed to be practical, well-structured, and ready to use. Ea
 | [gemini-image-gen](skills/gemini-image-gen/) | Generate images with Google Gemini's free Imagen via browser automation |
 | [add-to-cart](skills/add-to-cart/) | Multi-platform add-to-cart automation (Taobao, JD, Pinduoduo, Xianyu) via CDP |
 
+### 🚀 ClawHub Publishing
+
+| Skill | Description |
+|-------|-------------|
+| [clawhub-publisher](skills/clawhub-publisher/) | Publish, update, and manage skills on ClawHub — pre-flight checks, sensitive-info scanning, version bumping, single or batch publishing |
+
 ### 🔍 Search & Research
 
 | Skill | Description |
@@ -69,6 +75,7 @@ Some skills depend on others:
 - `daily-learning` → optionally uses `smart-search` for research
 - `learning-review` → designed as companion to `daily-learning`
 - `review-diagnostics`, `video-script-pacing-reviewer` → reference `review-common-core`
+- `clawhub-publisher` → requires `clawhub` CLI (npm i -g clawhub)
 
 ## License
 

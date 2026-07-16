@@ -73,6 +73,7 @@ Some skills depend on others:
 - `gpt-image-gen`, `gemini-image-gen`, `add-to-cart` → require `brave-browser-agent`
 - `gpt-review` → requires `brave-browser-agent` + ChatGPT logged in
 - `daily-learning` → optionally uses `smart-search` for research
+- `find-skill` → depends on `smart-search` for GitHub skill web search
 - `learning-review` → designed as companion to `daily-learning`
 - `review-diagnostics`, `video-script-pacing-reviewer` → reference `review-common-core`
 - `clawhub-publisher` → requires `clawhub` CLI (npm i -g clawhub)
@@ -84,3 +85,4 @@ MIT
 ## Contributing
 
 These are personal skills shared for the community. Issues and suggestions welcome!
+ personal skills shared for the community. Issues and suggestions welcome!

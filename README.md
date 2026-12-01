@@ -37,6 +37,13 @@ These skills are designed to be practical, well-structured, and ready to use. Ea
 | [video-script-pacing-reviewer](skills/video-script-pacing-reviewer/) | Review video script pacing — timing, visual-narration sync, hook transitions, platform adaptation |
 | [article-review-platform](skills/article-review-platform/) | Companion guide for the article-review-platform local backend — manage articles, review workflow, multi-platform publishing |
 
+### 📑 Presentation & Deck
+
+| Skill | Description |
+|-------|-------------|
+| [editorial-tech-deck](skills/editorial-tech-deck/) | Editorial-style Chinese tech-talk decks — editable PPTX via pptxgenjs + per-page speaker script, navy/teal/gold system, framework-based pages, review checklists, media & version workflow |
+| [step-gated-deck-animation](skills/step-gated-deck-animation/) | Turn a finalized deck into click-by-click / auto-slow step-gated playback — extract slide elements, split steps by speaker script (▶ marks), validate element-to-step coverage, hand off to a renderer |
+
 ### 📚 Learning & Knowledge
 
 | Skill | Description |

@@ -27,6 +27,13 @@ These skills are designed to be practical, well-structured, and ready to use. Ea
 |-------|-------------|
 | [smart-search](skills/smart-search/) | Multi-engine search with auto-fallback, result parsing, and quality scoring via DDGS |
 
+### 🤖 AI Consultation
+
+| Skill | Description |
+|-------|-------------|
+| [ask-gemini](skills/ask-gemini/) | Upload local screenshots to a logged-in Gemini session in Brave via CDP — visual review with archived answers |
+| [ask-gpt](skills/ask-gpt/) | Send text or images to a logged-in ChatGPT session via CDP — new-reply verification and archived answers (for article review, see gpt-review) |
+
 ### ✍️ Article Review & Diagnostics
 
 | Skill | Description |

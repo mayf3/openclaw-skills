@@ -72,6 +72,8 @@ export ASK_GPT_SESSION_URL="https://chatgpt.com/c/<conversation-id>"
 | 提交后等待回复稳定 | 120s | SKILL_NO_NEW_REPLY / SKILL_TIMEOUT |
 | 总硬上限 | **180s** | SKILL_TIMEOUT |
 
+没有出现新的助手轮 → `SKILL_NO_NEW_REPLY`；已出现但内容持续变化/未稳定，或超过总硬上限 → `SKILL_TIMEOUT`。短回答同样按"连续两次相同"判定稳定，不受长度限制。
+
 收到 `SKILL_AUTH_EXPIRED` = ChatGPT 登录失效/验证页面——**通知 Owner 重新登录**。
 
 ## 发送节流

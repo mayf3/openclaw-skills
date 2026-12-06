@@ -206,10 +206,15 @@ async def main():
                 except Exception:
                     return {}
 
+            def ensure_time_left():
+                if time.monotonic() > deadline:
+                    fail("SKILL_TIMEOUT", f"hard limit {HARD_TIMEOUT:.0f}s exceeded")
+
             # Navigate to fixed session, then wait until composer + send button are ready
             await ev(f'window.location.href = "{session_url}"')
             for _ in range(30):
                 await asyncio.sleep(3)
+                ensure_time_left()
                 rr = await ev('''(() => {
                   const ta = document.querySelector('#prompt-textarea') || document.querySelector('div[contenteditable="true"]');
                   const btn = [...document.querySelectorAll('button')].find(b => /^(Send|发送)/.test(b.getAttribute('aria-label')||''));
@@ -221,6 +226,7 @@ async def main():
                 print(f"[ask-gpt] dry-run: composer ready at {await ev('window.location.href')}")
                 return "__DRY_RUN__"
             baseline = await turn_counts()
+            baseline_user = "".join((baseline.get("ut") or "").split())
             # ── Image paste (via macOS clipboard + CDP Cmd+V) ──
             if image_path:
                 if not os.path.isfile(image_path):
@@ -269,17 +275,24 @@ async def main():
                     "params": {"type": "keyDown", "modifiers": 4, "key": "v",
                                "code": "KeyV", "windowsVirtualKeyCode": 86}})
                 await ws.send(cmd_v_down)
-                await ws.recv()
+                try:
+                    await asyncio.wait_for(ws.recv(), timeout=15)
+                except asyncio.TimeoutError:
+                    fail("SKILL_CDP_UNAVAILABLE", "CDP key event ack timeout")
                 mid[0] += 1
                 cmd_v_up = json.dumps({"id": mid[0], "method": "Input.dispatchKeyEvent",
                     "params": {"type": "keyUp", "modifiers": 4, "key": "v",
                                "code": "KeyV", "windowsVirtualKeyCode": 86}})
                 await ws.send(cmd_v_up)
-                await ws.recv()
+                try:
+                    await asyncio.wait_for(ws.recv(), timeout=15)
+                except asyncio.TimeoutError:
+                    fail("SKILL_CDP_UNAVAILABLE", "CDP key event ack timeout")
                 # Wait for ChatGPT to process the pasted image (composer preview appears)
                 await asyncio.sleep(3)
                 attached = False
                 for _w in range(15):
+                    ensure_time_left()
                     rr2 = await ev('''(() => {
                       return document.querySelectorAll(
                         'form img, [data-testid="composer-attachments"] img, [data-testid="composer-upload-preview"] img').length;
@@ -317,6 +330,7 @@ async def main():
                 chunks.append(prompt[pos:end])
                 pos = end
             for idx, chunk in enumerate(chunks):
+                ensure_time_left()
                 piece = json.dumps(chunk)
                 r = await ev(f'''(() => {{
                   const ta = document.querySelector('#prompt-textarea') ||
@@ -334,6 +348,7 @@ async def main():
             # Send + verify the draft actually left the box (composer may still be hydrating)
             r2 = ""
             for _attempt in range(5):
+                ensure_time_left()
                 r2 = await ev('''(() => {
                   const ta = document.querySelector('#prompt-textarea') ||
                              document.querySelector('div[contenteditable="true"]');
@@ -358,7 +373,8 @@ async def main():
                 await asyncio.sleep(2)
                 now_counts = await turn_counts()
                 compact_ut = "".join((now_counts.get("ut") or "").split())
-                if now_counts.get("u", 0) > baseline.get("u", 0) or (fp and fp in compact_ut):
+                if now_counts.get("u", 0) > baseline.get("u", 0) or (
+                        fp and fp in compact_ut and compact_ut != baseline_user):
                     sent_ok = True
                     break
             if not sent_ok:
@@ -390,6 +406,9 @@ async def main():
                   return turns[turns.length-1].textContent?.slice(-100) || 'EMPTY';
                 })()''')
                 if r3 == 'GENERATING':
+                    counts = await turn_counts()
+                    if counts.get("t", 0) > baseline.get("t", 0):
+                        new_assistant_seen = True
                     stable_count = 0
                     continue
                 # Do not treat an older answer as this round's reply
@@ -398,7 +417,7 @@ async def main():
                     continue
                 new_assistant_seen = True
                 r4 = counts.get("ans") or ''
-                if len(r4) > 10 and r4 == last_text:
+                if r4.strip() and r4 == last_text:
                     stable_count += 1
                     if stable_count >= 2:  # 3+ seconds stable (2 checks × 2s wait)
                         stabilized = True

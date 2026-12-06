@@ -66,6 +66,7 @@ def prep_image(path: str) -> tuple[str, str]:
                 raw = fh.read()
             mime = "image/jpeg"
         except (subprocess.SubprocessError, FileNotFoundError):
+            print(f"警告：sips 不可用或压缩失败，按原图发送: {path}", file=sys.stderr)
             mime = "image/png"
         finally:
             try:
@@ -285,8 +286,8 @@ async def run(args) -> int:
                 "return 'pasted';"
                 "})()"
             )
-            m = await send("Runtime.evaluate",
-                           {"expression": js, "returnByValue": True, "awaitPromise": True})
+            await send("Runtime.evaluate",
+                       {"expression": js, "returnByValue": True, "awaitPromise": True})
             r = await call("Runtime.evaluate", {"expression": "1"}, timeout=0.5)  # 节拍
             await drain(1.2)
             print(f"[2] 已粘贴 {name}")
@@ -372,6 +373,9 @@ def main() -> int:
     missing = [p for p in args.images if not os.path.isfile(p)]
     if missing:
         print(f"图片不存在，先修正再调用（避免留下空标签）: {missing}", file=sys.stderr)
+        return 2
+    if len(args.images) > 6:
+        print("--images 最多 6 张", file=sys.stderr)
         return 2
     try:
         return asyncio.run(run(args))

@@ -16,6 +16,7 @@ REDACT_PATTERN = re.compile(
     r"(Bearer\s+|token[=: ]+|secret[=: ]+|password[=: ]+)[A-Za-z0-9_/.-]{8,}",
     re.IGNORECASE,
 )
+SK_KEY_PATTERN = re.compile(r"\bsk-[A-Za-z0-9_-]{16,}", re.IGNORECASE)
 
 # 发送节流：最小间隔与单日上限（本地台账强制执行）
 SEND_LEDGER = os.environ.get(
@@ -71,7 +72,8 @@ def record_send(ledger, provider="chatgpt_web"):
     _save_ledger(ledger)
 
 def redact(text):
-    return REDACT_PATTERN.sub(r"\1***REDACTED***", text)
+    text = REDACT_PATTERN.sub(r"\1***REDACTED***", text)
+    return SK_KEY_PATTERN.sub("***REDACTED***", text)
 
 def fail(code, msg):
     print(f"[ask-gpt] {code}: {msg}", file=sys.stderr)
@@ -136,7 +138,8 @@ async def main():
     if not prompt.strip() and not image_path:
         fail("SKILL_INVALID_INPUT", "empty prompt")
     ledger = _load_ledger()
-    check_rate_limit(ledger)
+    if not dry_run:
+        check_rate_limit(ledger)
     prompt = redact(prompt)
 
     start = time.monotonic()
@@ -155,7 +158,6 @@ async def main():
         fail("SKILL_CDP_UNAVAILABLE", "could not open a ChatGPT tab")
 
     # ── Phase 2: WebSocket CDP — navigate + type + send + wait + extract ──
-    import websockets
     os.environ.pop("HTTP_PROXY", None); os.environ.pop("HTTPS_PROXY", None)
     os.environ.pop("http_proxy", None); os.environ.pop("https_proxy", None)
 
@@ -170,7 +172,10 @@ async def main():
                                              "awaitPromise": await_p}})
                 await ws.send(msg)
                 while True:
-                    r = json.loads(await ws.recv())
+                    try:
+                        r = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+                    except asyncio.TimeoutError:
+                        return "__CDP_TIMEOUT__"
                     if r.get("id") == mid[0]:
                         err = r.get("result", {}).get("exceptionDetails")
                         if err:
@@ -178,10 +183,12 @@ async def main():
                         return r.get("result", {}).get("result", {}).get("value", "")
 
             async def turn_counts():
-                """Turn count + last turn text + assistant body (for new-reply proof)."""
+                """Turn count + last user text + assistant body (for new-turn proof)."""
                 raw = await ev('''(() => {
                   const h4a = document.querySelectorAll('h4[data-conversation-role="assistant"]').length;
                   const h4u = document.querySelectorAll('h4[data-conversation-role="user"]').length;
+                  const userEls = [...document.querySelectorAll('[data-message-author-role="user"]')];
+                  const lastUser = userEls.length ? (userEls[userEls.length-1].innerText || '') : '';
                   const turns = [...document.querySelectorAll('div.group.flex')].filter(t =>
                     [...t.querySelectorAll('h4')].some(h => /ChatGPT 说|ChatGPT said/.test(h.textContent||'')));
                   const last = turns.length ? (turns[turns.length-1].textContent || '') : '';
@@ -189,9 +196,10 @@ async def main():
                     .find(h => h.getAttribute('data-conversation-role') === 'assistant') : null;
                   const label = ah ? ah.textContent : '';
                   const at = label ? last.lastIndexOf(label) : -1;
-                  return JSON.stringify({t: Math.max(h4a, turns.length), u: h4u,
+                  return JSON.stringify({t: Math.max(h4a, turns.length),
+                    u: Math.max(h4u, userEls.length),
                     ans: (at >= 0 ? last.slice(at + label.length) : '').slice(0, 400),
-                    ut: last.slice(0, 400)});
+                    ut: lastUser.slice(0, 400)});
                 })()''')
                 try:
                     return json.loads(raw or "{}")
@@ -330,7 +338,9 @@ async def main():
                   const ta = document.querySelector('#prompt-textarea') ||
                              document.querySelector('div[contenteditable="true"]');
                   const draftLen = ta ? (ta.textContent||'').trim().length : -1;
-                  if (draftLen === 0) return 'ALREADY_SENT';
+                  const hasAttachment = document.querySelectorAll(
+                    'form img, [data-testid="composer-attachments"] img, [data-testid="composer-upload-preview"] img').length > 0;
+                  if (draftLen === 0 && !hasAttachment) return 'ALREADY_SENT';
                   const btn = document.querySelector('button[data-testid="send-button"]')
                            || [...document.querySelectorAll('button')].find(b => /^(Send|发送)/.test(b.getAttribute('aria-label')||''));
                   if (btn && !btn.disabled) { btn.click(); return 'CLICKED'; }
@@ -341,18 +351,19 @@ async def main():
                     break
                 await asyncio.sleep(2)
             # Prove the draft actually left the composer: a new user turn must appear
+            fp = "".join(prompt.split())[:16]
             sent_ok = False
             now_counts = {}
             for _w in range(12):
                 await asyncio.sleep(2)
                 now_counts = await turn_counts()
-                if now_counts.get("t", 0) > baseline.get("t", 0):
+                compact_ut = "".join((now_counts.get("ut") or "").split())
+                if now_counts.get("u", 0) > baseline.get("u", 0) or (fp and fp in compact_ut):
                     sent_ok = True
                     break
             if not sent_ok:
                 fail("SKILL_SEND_FAILED", "no new user turn appeared after send; draft may not have left the composer")
             compact_ut = "".join((now_counts.get("ut") or "").split())
-            fp = "".join(prompt.split())[:16]
             if fp and fp not in compact_ut:
                 print(f"[ask-gpt] WARNING: last user turn does not look like this prompt: {compact_ut[:60]!r}",
                       file=sys.stderr)
@@ -361,10 +372,12 @@ async def main():
             last_text = ""
             stable_count = 0
             waited = 0
+            stabilized = False
+            new_assistant_seen = False
             while waited < 120:
                 await asyncio.sleep(2)
                 waited += 2
-                if time.monotonic() - start > deadline:
+                if time.monotonic() > deadline:
                     break
                 r3 = await ev('''(() => {
                   const stop = document.querySelector('button[aria-label*="Stop"]') ||
@@ -383,14 +396,23 @@ async def main():
                 counts = await turn_counts()
                 if counts.get("t", 0) <= baseline.get("t", 0):
                     continue
+                new_assistant_seen = True
                 r4 = counts.get("ans") or ''
                 if len(r4) > 10 and r4 == last_text:
                     stable_count += 1
                     if stable_count >= 2:  # 3+ seconds stable (2 checks × 2s wait)
+                        stabilized = True
                         break
                 else:
                     stable_count = 0
                     last_text = r4
+            if not stabilized:
+                if not new_assistant_seen:
+                    fail("SKILL_NO_NEW_REPLY", "no new assistant turn appeared; refusing to return an older answer")
+                fail(
+                    "SKILL_TIMEOUT",
+                    f"reply not stable within {int(time.monotonic() - start)}s (hard limit {HARD_TIMEOUT:.0f}s)",
+                )
             # Final extract
             final = await ev('''(() => {
               const turns = [...document.querySelectorAll('div.group.flex')].filter(t =>
@@ -422,5 +444,4 @@ async def main():
     print(f"\n[ask-gpt] answer saved to {out_path} ({len(result)} chars)")
 
 if __name__ == "__main__":
-    from pathlib import Path as P_
     asyncio.run(main())

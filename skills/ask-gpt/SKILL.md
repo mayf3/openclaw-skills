@@ -112,10 +112,14 @@ export ASK_GPT_SESSION_URL="https://chatgpt.com/c/<id>"
 python3 .../ask_gpt.py --prompt "基于上一条回答继续..." --out /tmp/gpt-followup.txt
 ```
 
-- `--image <path>`：图片路径（PNG 直接粘贴，其他格式自动转 PNG）。
+- `--image <path>`：图片路径（PNG 直接粘贴，其他格式自动转 PNG）。可单独发送（不要求 prompt）。
 - `--new-chat`：布尔开关，放在参数任意位置均生效。
-- `--dry-run`：只为验证页面可达/输入区就绪，不输入、不发送、不记台账。
+- `--dry-run`：只为验证页面可达/输入区就绪，不输入、不发送、不记台账，也不受发送节流限制。
 - `--session-url` / `ASK_GPT_SESSION_URL`：必须是已有的 chatgpt.com 对话 URL，否则返回 `SKILL_INVALID_INPUT`。
+
+## 兼容性
+
+轮次与回答识别使用中英文界面文案（`ChatGPT 说` / `ChatGPT said`）。其他语言界面或 ChatGPT 改版后可能识别不到轮次；此时请检查页面状态并调整脚本中的选择器。
 
 ## 与其他技能的关系
 

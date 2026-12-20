@@ -1,148 +1,67 @@
 ---
 name: article-review-platform
 description: |
-  文章审阅平台（Article Review Platform）的完整使用指南。
-  覆盖：文章列表查看、内容阅读、创建新文章、更新状态、发布状态同步、审稿流程。
-  适用角色：小博（写稿）→ 文风分析师（审稿）→ 文章发布管家（发布）
-  触发词：审阅平台、article review platform、平台API、审稿、review、发布文章
+  文章审阅与写作工作台（Article Review Platform，现网端口 17231）使用指南。
+  覆盖：每日随想素材读取、文章创建与 workflow_instance_id 溯源绑定、审稿流转、以及定稿后交接给发布工作台（18770）。
+  适用角色：agt_daily-thought-agent、agt_blog-agent、agt_writing-style-analyst-agent、agt_article-publisher-agent、agt_build-in-public-agent
+  触发词：审阅平台、写作工作台、article review platform、daily-thoughts、17231、审稿、写稿
 ---
 
-# 文章审阅平台使用指南
-
-> ⚠️ 本 skill 是 [article-review-platform](https://github.com/mayf3/article-review-platform) 后端的配套代理指南。
-> 使用时需确保本地已启动该项目的后端服务（`npm run dev`），否则 API 调用会失败。
-> 如果你没有这个项目，本 skill 仅作参考文档使用。
+# 文章审阅与写作工作台使用指南（17231）
 
 ## 平台信息
-- **API**: http://localhost:3100
-- **前端看板**: http://localhost:5174
-- **项目目录**: ~/workspace/project/article-review-platform/
-- **数据流**: 小博写稿 → 平台创建记录 → 文风分析师审稿 → 用户确认 → 文章发布管家发布
+- **API 与看板入口**：`http://127.0.0.1:17231`（总门户注册 ID：`article-review-platform`，可先查 `http://127.0.0.1:18900/api/registry` 确认在线状态）
+- **仓库与部署**：`~/workspace/project/article-review-platform/`（现网 Canary：`com.article-review-canary`）
+- **端到端闭环**：`GET http://127.0.0.1:17231/api/daily-thoughts`（读素材） → `POST http://127.0.0.1:17231/api/articles`（建稿并绑定 `workflow_instance_id`） → 审稿流转（`draft` → `in_review` → `approved`） → `POST http://127.0.0.1:18770/api/releases/build-article`（生成不可变发布包，等待人工审批）
 
-## 文章状态完整流转
-```
-draft → in_review → approved → publishing → published
-  ↑        ↑           ↑          ↑           ↑
-  写稿    审稿中     审稿通过    发布中     全部发完
-```
-
-每篇文章有 `platform_status`（JSON对象），记录各平台的发布进度：`pending` → `publishing` → `published` / `failed`
+## 文章状态流转
+`draft` → `in_review` → `approved` → `publishing` → `published`
 
 ## API 速查
 
-### 健康检查
+### 1. 健康检查
 ```bash
-curl -s http://localhost:3100/api/health
+curl -s http://127.0.0.1:17231/api/health
 ```
 
-### 获取文章列表
+### 2. 读取每日随想素材（优先走 API，文件系统仅作兜底）
 ```bash
-# 按状态筛选
-curl -s "http://localhost:3100/api/articles?status=draft"
-curl -s "http://localhost:3100/api/articles?status=in_review"
-curl -s "http://localhost:3100/api/articles?status=approved"
-curl -s "http://localhost:3100/api/articles?status=publishing"
-curl -s "http://localhost:3100/api/articles?status=published"
+# 按日期倒序列出最新随想（raw + distilled）
+curl -s http://127.0.0.1:17231/api/daily-thoughts
 
-# 按标题搜索
-curl -s "http://localhost:3100/api/articles?q={title}"
-
-# 获取特定文章
-curl -s "http://localhost:3100/api/articles/{id}"
+# 读取指定日期随想原文
+curl -s http://127.0.0.1:17231/api/daily-thoughts/2026-12-18
 ```
 
-**返回字段**：`id`, `title`, `slug`, `project_path`, `feishu_url`, `review_round`, `status`, `priority`, `complexity`, `target_platforms`, `platform_status`, `created_at`, `updated_at`
-
-### 阅读文章内容
+### 3. 创建文章（必须携带 Workflow 溯源字段）
 ```bash
-curl -s "http://localhost:3100/api/articles/{id}/content"
-# 或直接读本地文件
-cat "{project_path}/draft.md"
-```
-
-### 创建新文章
-```bash
-curl -s -X POST "http://localhost:3100/api/articles" \
+curl -s -X POST "http://127.0.0.1:17231/api/articles" \
   -H "Content-Type: application/json" \
-  -d '{"title":"标题","slug":"slug","status":"draft","project_path":"/path/to/project","target_platforms":["github","wechat"],"complexity":"medium"}'
+  -d '{
+    "title": "文章标题",
+    "slug": "article-slug",
+    "status": "draft",
+    "project_path": "/path/to/project",
+    "target_platforms": ["wechat_article", "zhihu"],
+    "workflow_instance_id": "<svc-workflow instanceId>",
+    "workflow_node_id": "<current nodeId>",
+    "workflow_status": "in_progress",
+    "source_thought_date": "2026-12-18"
+  }'
 ```
 
-### 更新文章状态
+### 4. 查询与更新状态
 ```bash
-curl -s -X PUT "http://localhost:3100/api/articles/{id}" \
+# 按状态或标题查询
+curl -s "http://127.0.0.1:17231/api/articles?status=draft"
+curl -s "http://127.0.0.1:17231/api/articles/{id}"
+curl -s "http://127.0.0.1:17231/api/articles/{id}/content"
+
+# 更新审稿/工作流状态
+curl -s -X PUT "http://127.0.0.1:17231/api/articles/{id}" \
   -H "Content-Type: application/json" \
-  -d '{"status":"publishing"}'
-```
-状态值：`draft` / `in_review` / `approved` / `publishing` / `published`
-
-### 更新平台发布状态
-```bash
-curl -s -X PUT "http://localhost:3100/api/articles/{id}" \
-  -H "Content-Type: application/json" \
-  -d '{"platform_status":{"zhihu":"published","csdn":"failed"}}'
+  -d '{"status": "in_review", "workflow_status": "in_review"}'
 ```
 
-### 发布日志
-```bash
-# 记录
-curl -s -X POST "http://localhost:3100/api/articles/{id}/publish-logs" \
-  -H "Content-Type: application/json" \
-  -d '{"platform":"zhihu","stage":"completed","status":"success","message":"发布成功"}'
-
-# 查看
-curl -s "http://localhost:3100/api/articles/{id}/publish-logs"
-```
-
-### 删除文章
-```bash
-curl -s -X DELETE "http://localhost:3100/api/articles/{id}"
-```
-
-## 角色分工
-
-### 小博（blog-agent）— 写稿
-- 创建文章记录（POST）→ status=draft
-- 审稿后更新 → PUT status=in_review
-- 详见 `references/role-writer.md`
-
-### 文风分析师 — 审稿
-- 获取待审文章（status=draft/in_review）
-- 阅读内容审稿，更新 review_round
-- 3轮审稿完成 → 标记
-- 详见 `references/role-reviewer.md`
-
-### 文章发布管家（article-publisher-agent）— 发布
-- 查询 status=approved / status=publishing 的文章
-- 检查 platform_status，找出还有 pending/failed 的
-- 发布到各平台，更新 platform_status
-- 每步记录 publish-logs
-- 全部完成 → PUT status=published
-- 详见 `references/role-publisher.md`
-
-## 完整链路
-```
-小博: POST → status=draft
-  ↓ 文风分析师审稿(1-3轮)
-小博: PUT → status=in_review
-  ↓ 用户在飞书确认
-用户/小博: PUT → status=approved
-  ↓ 文章发布管家开始发布
-发布管家: PUT → status=publishing + 更新 platform_status
-  ↓ 所有平台完成
-发布管家: PUT → status=published
-```
-
-## 本地文件结构
-```
-{project_path}/
-├── README.md        # 项目概览、状态、飞书链接
-├── draft.md         # 草稿
-├── archive/         # 旧版本存档
-└── published/       # 发布版本
-```
-
-## 注意事项
-- 使用前确保平台运行（`curl http://localhost:3100/api/health`）
-- 启动：`cd ~/workspace/project/article-review-platform && npm run dev`
-- platform_status 字段是 JSON，API 返回时已解析
-- 每个平台状态值：`pending` / `publishing` / `published` / `failed`
+### 5. 定稿后交接发布工作台（18770）
+文章达到 `approved` 后，交由 `workbench-ops` 协议调用 `POST http://127.0.0.1:18770/api/releases/build-article` 生成不可变 Release Package 并回填 `release_id`。**严禁绕过 18770 人工确认门禁自动外发到任何外部平台**。

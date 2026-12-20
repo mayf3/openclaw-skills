@@ -6,7 +6,7 @@ description: |
   适用角色：全部内容生产、发布运营、HR 治理、CTO/研发、ITOps、QA、Skill 工程与个人效率 Agent。
 ---
 
-# 本地工作台协同与自治理操作规范（Workbench Ops v2.1）
+# 本地工作台协同与自治理操作规范（Workbench Ops v2.2）
 
 所有本地工作台均运行在本机回环地址（`127.0.0.1` / `localhost`），由总门户（端口 `18900`）统一注册与探活，不依赖公网域名。
 各 Agent 的 `AGENTS.md` 引用本规范时，统一指向 `openclaw-skills` 仓库 `main` 分支的 `skills/workbench-ops/SKILL.md`，**禁止硬编码具体 commit SHA**，以免本规范迭代后指针漂移。
@@ -42,10 +42,11 @@ description: |
 | `architecture-portal` | — | 系统架构门户 | `agt_arch-reviewer`, `agt_cto-agent` |
 | `disk-audit-workbench` | — | 磁盘审计工作台 | `agt_itops-agent` |
 
-### C. 知识、认知与个人助理（5 个）
+### C. 知识、认知与个人助理（6 个）
 | 工作台 ID | 端口 | 职责与核心接口 | 归属角色 |
 | :--- | :--- | :--- | :--- |
-| `llm-wiki` | `8000` | 本地知识库（调研/随想/周报沉淀入口） | `agt_daily-thought-agent`, `agt_needs-radar-agent`, `agt_trend-tracker` |
+| `knowledgeOS` | MCP / Vault | **唯一正式知识真源与编译引擎**（`ingest → 人工 approve → wiki sync → 09-Wiki` + 只读 MCP；Vault：`/Users/yanfenma/workspace/project/knowledge-vault`） | `agt_knowledge-curator-agent`, `agt_daily-thought-agent`, `agt_blog-agent`, `agt_course-community-agent`, `agt_needs-radar-agent`, `agt_trend-tracker` |
+| `llm-wiki` | `8000` | **旧版随想只读归档**（停止写入新工程复盘或教材素材，逐步平滑迁移至 `knowledgeOS`） | 只读归档 |
 | `personal-cognition-audit` | `7781` | 个人认知审计台 | `agt_ceo-agent`, `agt_soul-questioner-agent` |
 | `personal-workbench` | `18768` | 个人助理、待办清账与统一人工兜底收件箱（`/api/human-cockpit/inbox`） | `agt_efficiency-agent` |
 | `live-conversation-copilot` | `18821` | 实时对话副驾 | 交互工具 |
